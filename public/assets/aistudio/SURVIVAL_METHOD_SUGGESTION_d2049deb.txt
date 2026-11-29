@@ -1,0 +1,13 @@
+What the spec’s formula does
+The Kalman filter estimates each stock’s velocity, meaning how fast its price is drifting upward, in ? per day. The spec then splits capital in proportion to those ? numbers:
+w_i = max(v_i, 0) / ? max(v_j, 0)
+The trouble is that a ? amount depends on how expensive the stock is, not only on how strong its trend is.
+A simple example (illustrative numbers, close to your stocks’ price levels)
+StockPriceTrend strengthVelocity (?/day)Share of capital (? rule)Share (% rule)Bharti Airtel?1,900+0.3% per day?5.70about 89%about 11%Idea?13+1.0% per day?0.13about 2%about 36%Bajaj Finance?1,000+0.5% per day?5.00(shares the rest)(shares the rest)Idea has the strongest trend, 1.0% a day against 0.3%, yet it gets almost nothing under the ? rule. Idea’s price is low, so its ? velocity is tiny. Bharti gets most of the money simply because one share costs ?1,900.
+The fix
+Divide velocity by price before comparing: v_i / price_i, which is the drift as a percentage per day. This is the --weight-mode pct option. Now a 1% trend counts the same whether the stock costs ?13 or ?1,900.
+About the HCL Tech number
+HCL Tech trades around ?1,268, so under the ? rule it received a large share of capital. It then fell and lost ?69,677 under Method 1. The weighting didn’t cause the stock to fall. It made a bad outcome on one expensive stock matter much more to the portfolio.
+A caution on my own claim
+Switching to % weights improved the results (?19.4% to ?11.5% for Method 1), but that comes from only 150 bars and six stocks. The sample is too small to prove % weighting is better in practice. My argument for it is the logic above: the ? rule has no sensible reason to favour expensive stocks. The test result is only supporting evidence.
+

@@ -1,0 +1,78 @@
+================================================================================
+QUANTSURVIVAL AUDIT v2.0 — CONTINUATION & HANDOFF PROMPT FILE
+Upload this file together with `quant_survival_kalman_portfolio.py` (and any new
+OHLCV CSV datasets) in a new session to continue seamlessly.
+================================================================================
+
+1. PROJECT OBJECTIVE
+Build and refine a strictly out-of-sample quantitative swing-trading portfolio
+audit system ("QuantSurvival Audit — Option S vs. Option S+") for Indian (NSE)
+equities targeting high-probability, capital-protected 50-trading-day cycles.
+
+2. LOCKED RISK & EXECUTION CONTRACT (DO NOT RELAX WITHOUT ASKING)
+- Capital Pool: ₹1,00,000 per equity (e.g., 5 stocks = ₹5L; 6 stocks = ₹6L; 50 stocks = ₹50L).
+- Fixed Stop Loss: -5.00% (strictly fixed; NO dynamic ATR trailing stop).
+- Breakeven Profit Lock: Arms once intraday high reaches +3.50% -> locks stop at +0.25%.
+- Fixed Profit Target: > +8.00% (strictly fixed).
+- Redeployment Rule (Default): SINGLE_SHOT ("1st Exit Lock") — after a stock's first exit
+  in a 50-day cycle, lock proceeds in Liquid T-Bill (6.50% p.a.) until the next 50d cycle.
+  Keep toggleable with MULTI_TRADE mode.
+- Idle Cash Sweep: 91-Day GOI T-Bill / LiquidBees at 6.50% p.a. (Rf = 6.50%, 250 trading days/yr).
+- Primary Signal Stack:
+  * 2-State Kinematic Kalman Filter (Parkinson intraday variance) + price-scale-invariant drift_z
+  * Dual Momentum: Close > EMA50, rising EMA21 (5-bar), 60-day return >= +1.5%
+  * Anti-Chase Band: Spread vs EMA21 in [0%, +4.5%], RSI14 in [50, 68], drift_z >= 0
+  * Actuarial Survival Gate: S(5) >= 70% via 200-day EWMA (lambda = 0.94) + Parkinson stress
+  * Market Breadth Governor: 0% equity deployment when < 25% of eligible universe is healthy
+  * Top-K Inverse-Volatility Risk-Parity sizing + >= 2*Close order guard + single-stock cap
+
+3. ML ARCHITECTURE (OPTION S+ — VERIFIED AGAINST 9 ALTERNATE MODELS)
+- Model: 2-Stage Hierarchical Empirical-Bayes Payoff-Ridge Regression predicting continuous
+  Expected Trade Return E[R %] under the exact Triple-Barrier + Breakeven-Lock exit contract.
+- Strictly Causal Split (zero look-ahead):
+  * 200 trading days indicator warmup -> ~1,166 trading days training -> 25 trading days
+    Purge + Embargo buffer (20d label horizon + 5d safety gap) -> 50d out-of-sample test.
+- De-duplication: Strictly non-overlapping independent historical trades (advance past exitK,
+  minimum 5-bar spacing).
+- 6 Z-Scored Non-Chasing Features:
+  [driftZ, -ewmaVolAnn, -(parkinsonRatio - 1), closeToHigh50, volumeZ, -|spreadPct - 1.5|]
+- Decision Rule: Block entries when E[R] < 0.0%; scale approved entries 0.85x to 1.65x.
+- Empirical Benchmark Finding (Combined 11 Equities, N = 423 independent trades, Purged 3-Fold OOF):
+  * Hierarchical Ridge (Tighter L2): OOF R2 = -0.0105, r = +0.115, Approved +1.04% vs Blocked -0.43% (+1.47% spread) [BEST]
+  * Hierarchical Ridge (Standard):   OOF R2 = -0.0341, r = +0.135, Approved +1.01% vs Blocked -0.18% (+1.20% spread)
+  * GBDT Stumps / Binary Logistic / Pooled Ridge / Huber / kNN all underperformed out-of-fold at small n.
+
+4. VERIFIED BASELINE RESULTS TO RETAIN & BENCHMARK AGAINST (50d / 1st Exit Lock / Survival ON)
+- Set 1 (BEL, EASEMYTRIP, ICICIBANK, INFY, LEMONTREE — ₹5L):
+  * Pre-Flight Gate: GO (6/6 PASS) -> Option S+ Recommended
+  * Active 50d: Option S +2.68% (Sh 3.06) | Option S+ +3.08% (Sh 4.27, DD -0.33%) | B&H -3.04%
+  * 10-Cycle OOS (2 Yrs): Option S+ 9/10 pos (+12.89%, worst -0.83%) vs Option S 7/10 (+8.34%) vs B&H 3/10 (-25.14%)
+- Set 2 (BAJFINANCE, BANDHANBNK, BHARTIARTL, BOMDYEING, HCLTECH, IDEA — ₹6L):
+  * Pre-Flight Gate: NO-GO (4/6) -> Auto-Fallback to Option S Baseline (+3.72%, Sh 3.52)
+  * Active 50d: Option S +3.72% (Sh 3.52, DD -0.48%) | Option S+ +2.68% (Sh 1.59, DD -0.70%) | B&H +1.00%
+  * 10-Cycle OOS (2 Yrs): Option S+ 9/10 pos (+21.29%, worst -0.34%) vs Option S 8/10 (+22.36%) vs B&H 4/10 (-3.67%)
+- Combined Universe (All 11 Equities — ₹11L):
+  * Pre-Flight Gate: GO (5/6 PASS) -> Option S+ Recommended
+  * Active 50d: Option S +3.43% (Sh 2.71) | Option S+ +2.72% (Sh 1.56) | B&H -0.84%
+  * 10-Cycle OOS (2 Yrs): Option S+ 8/10 pos (+17.91%) vs Option S 8/10 (+17.60%) vs B&H 2/10 (-13.56%)
+
+5. NEXT-PHASE ENHANCEMENTS TO IMPLEMENT IN THIS NEW WINDOW
+Please start from the attached `quant_survival_kalman_portfolio.py` and build/verify these upgrades:
+  (A) Add a "Capital Protection: Growth (Full) | CPPI 0% Portfolio Floor" toggle in the UI & engine,
+      using the guaranteed 50-day T-Bill yield cushion (+1.26%) + locked realized profits so worst-case
+      portfolio drawdown stays protected (targeting 10/10 non-negative 50-day portfolio cycles).
+  (B) Add a "ML Shrinkage: Standard | Tighter L2" option (testing Tighter L2 lambda_pool=max(20, 0.5*N),
+      lambda_s=max(15, 0.9*n, 40/n)) and display full In-Sample vs. Purged 3-Fold OOF Fit Statistics
+      (R2, Pearson r, RMSE, MAE, Approved vs Blocked Avg Return & Spread) directly in Tab 2.
+  (C) Retain multi-dataset comparison (never overwrite previous CSVs when a new dataset is uploaded)
+      and preserve the Automated 6-Gate Pre-Flight Go/No-Go Validator so any statistical flaw or
+      model degradation is automatically flagged before deployment.
+  (D) Support large-sample equity screening (50–500+ NSE stocks) when larger CSV batches are uploaded,
+      and evaluate whether cross-sectional market-regime features (e.g., NIFTY-50 index trend /
+      relative strength) or a regularized GBDT/Linear ensemble adds verified OOS lift once N > 1,500 trades.
+
+6. MANDATORY QUALITY & HONESTY RULES
+- Never curve-fit or hide a NO-GO verdict. Always report In-Sample AND strictly Purged Out-of-Fold
+  metrics side by side.
+- Every UI and Word (.docx) audit report must stay synced with the active retained dataset.
+================================================================================

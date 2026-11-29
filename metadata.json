@@ -1,0 +1,6 @@
+{
+  "name": "QuantSurvival Audit — Option S vs. Option S+",
+  "description": "Quantitative portfolio audit platform comparing Fixed -5% Stop Loss and +8% Profit exits with 2-State Kalman Filter and Actuarial Survival Gating across Method 1 (Without ML) and Method 2 (Adaptive ML).",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
