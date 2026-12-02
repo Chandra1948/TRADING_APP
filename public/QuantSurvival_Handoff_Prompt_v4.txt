@@ -1,0 +1,169 @@
+================================================================================
+QUANTSURVIVAL AUDIT v4.0 — NEW CHAT HANDOFF & IMPLEMENTATION PROMPT
+Upload this prompt together with `quant_survival_kalman_portfolio.py` (v3.0
+downloaded from Tab 4) and your OHLCV CSV dataset(s) (e.g., `BEL INFY ETC.csv`
+for Set 1) in a new chat window to continue seamlessly.
+================================================================================
+
+1. PROJECT CONTEXT & CURRENT VERIFIED v3.0 BASELINE
+We have built "QuantSurvival Audit — Option S vs. Option S+", a strictly
+out-of-sample quantitative portfolio audit & price-forecasting engine (both
+React/Vite web dashboard and zero-dependency Python 3.9+ standalone script
+`quant_survival_kalman_portfolio.py` v3.0).
+
+DO NOT break or regress any verified v3.0 baseline numbers on Set 1
+(BEL, EASEMYTRIP, ICICIBANK, INFY, LEMONTREE; 2020-10-01 -> 2026-07-24;
+1,441 trading days; ₹5,00,000 capital pool @ ₹1,00,000/stock):
+
+  - Active 50-Day OOS Window (2026-05-14 -> 2026-07-24, 200d ±1.6σ Dynamic):
+      * Defensive Option S+: +1.84% (₹5,09,213), Sharpe 2.09, Max DD -0.09%,
+        Pre-Flight GO (6/6 PASS), 10-Cycle OOS 10/10 positive (+11.90% cum)
+      * Growth Option S+:    +3.17% (₹5,15,854), Sharpe 2.40, Max DD -0.93%,
+        Pre-Flight CONDITIONAL (4P/2W/0F), 10-Cycle OOS 6/10 positive (+14.43% cum)
+      * Buy & Hold:          -3.04% (₹4,84,803), Max DD -5.40%
+
+  - Live 2-Year (500d) Strictly OOS Comparison (2024-07-19 -> 2026-07-24):
+      * Defensive Option S+ (10×50d chained, 1st-Exit-Lock, 0.65% risk/trade,
+        200d ±1.6σ SL/TP, 6.50% T-Bill cash sweep):
+        +11.91% (₹5,59,549), CAGR +5.79%, Max DD -1.13%, 10/10 positive 50d cycles
+      * Growth Option S+ (continuous 500d, Multi-Trade, >EMA200 filter,
+        1.75% risk/trade, 200d -1.8σ initial SL [-8.5%, -2.25%], uncapped upside
+        with 2.5×ATR14 Chandelier trailing stop armed at +4.5%):
+        +19.60% (₹5,98,005), CAGR +9.36%, Sharpe +0.32, Max DD -6.81%, 7/10 pos
+      * Buy & Hold (Equal-Weight):
+        -16.62% (₹4,16,920), CAGR -8.69%, Max DD -22.63%
+
+  - Current Tab 6 (Actual vs. Predicted Price — Raw 2-State Kinematic Kalman):
+      * 50d Cycle:  BEL MAPE 1.14% (R² 0.11, Dir 56%), ICICIBANK MAPE 1.33%
+        (R² 0.91, Dir 40%), INFY MAPE 2.40% (R² 0.72, Dir 40%),
+        LEMONTREE MAPE 1.84% (R² 0.60, Dir 56%), EASEMYTRIP MAPE 4.93% (R² 0.28)
+      * 125d Cycle: INFY R² 0.96 (MAPE 2.18%), ICICIBANK R² 0.88 (MAPE 1.44%),
+        LEMONTREE R² 0.80 (MAPE 2.28%), BEL R² 0.66 (MAPE 1.62%)
+
+================================================================================
+2. TASKS TO IMPLEMENT IN THIS NEW CHAT (v4.0 UPGRADE)
+================================================================================
+
+PART A — RANKED METHODS TO IMPROVE PRICE PREDICTION ACCURACY (4.1, 4.2 & 4.3)
+Upgrade Tab 6 (Actual vs. Predicted Price for 50d & 125d cycles) and sync the
+exact same logic into the standalone Python script, strictly causal (ZERO
+look-ahead bias), with a side-by-side accuracy comparison table benchmarking:
+  (i) Naive Random Walk (P̂_t = Close_{t-1})
+  (ii) v3.0 Raw Linear Kalman Baseline
+  (iii) v4.0 Upgraded Predictor (4.1 + 4.2 + 4.3)
+
+Implement all three ranked upgrades:
+
+  [4.1] Log-Price Space + Damped-Velocity Kinematic Kalman Filter
+        - Reformulate the 2-state Kalman state vector in log-price space:
+          y_t = ln(Close_t), state x_t = [ln_p_t, v_t]^T
+        - Apply Ornstein-Uhlenbeck / AR(1) velocity damping so momentum decays
+          naturally instead of overshooting at reversals:
+          ln_p_pred = ln_p_{t-1} + v_{t-1}
+          v_pred    = phi * v_{t-1}   (phi in [0.65, 0.85], e.g. 0.75)
+        - Scale process noise Q_t dynamically from causal EWMA variance sigma_t^2
+          and measurement noise R_t from causal Parkinson intraday log-range variance
+          (strictly price-scale-invariant across ₹7 stocks like EASEMYTRIP and
+          ₹1,400+ stocks like ICICIBANK).
+        - Transform back with log-normal Jensen correction:
+          P̂_kalman,t = exp(ln_p_pred + 0.5 * P_00_pred).
+
+  [4.2] Causal Hybrid Residual-ML Correction Layer (Kalman + Walk-Forward Ridge)
+        - Keep [4.1] Log-Damped Kalman as the base anchor.
+        - Predict the 1-day log-price innovation residual:
+          e_t = ln(Close_t) - ln_p_pred_t
+          using a strictly causal expanding/rolling Ridge regression trained ONLY
+          on bars strictly prior to the test window (with embargo gap).
+        - Causal orthogonal features (all Z-scored from training window only):
+          1. Lagged 1-day & 5-day log return (short-term mean reversion vs drift)
+          2. RSI(14) stretch from 50 (overbought/oversold reversion pull)
+          3. EMA21 spread % & EMA9-EMA21 slope
+          4. Parkinson / EWMA volatility ratio (intraday expansion/contraction)
+          5. 20-bar Volume Z-score
+          6. Cross-sectional equal-weighted universe 5-day return (market factor)
+        - Clip predicted residual ê_t conservatively (e.g., ±1.5 * sigma_t) to
+          prevent outlier blowups:
+          P̂_hybrid,t = P̂_kalman,t * exp(ê_t).
+        - Display exact out-of-sample delta vs. Raw Kalman AND Random Walk:
+          MAE (₹), RMSE (₹), MAPE (%), R², Directional Accuracy (%), and
+          Theil's U (RMSE_model / RMSE_random_walk; < 1.00 = beats Random Walk).
+
+  [4.3] Regime-Adaptive Conformal Prediction Bands & Multi-Horizon Forecast (T+1 & T+5)
+        - Replace static ±1.6σ Kalman bands with causal Rolling Adaptive Conformal
+          Inference (ACI) targeting an exact 90% coverage rate (alpha = 0.10):
+          dynamically adjust the conformal quantile multiplier q_t on each bar
+          based on whether the previous bar fell inside or outside the band,
+          coupled with volatility-regime awareness (Parkinson shock & Survival S(5)).
+        - Add a 5-Day-Ahead (T+5) horizon price target + confidence cone alongside
+          the 1-Day-Ahead (T+1) forecast for every stock.
+        - Provide a model selector in Tab 6:
+          [ Raw Kalman (v3.0) | Log-Damped Kalman (4.1) | Hybrid Kalman+Ridge (4.1+4.2+4.3) ]
+          so users can visually compare Actual vs. Predicted curves and error metrics.
+
+--------------------------------------------------------------------------------
+
+PART B — WHAT-IF RETURN / DRAWDOWN EFFICIENT FRONTIER TAB
+Add a new dedicated "What-If Frontier" tab (leaving Tabs 1–5 default demo
+numbers untouched!) enabling two interactive strictly out-of-sample modes over
+the live 2-Year (500 trading days) window:
+
+  [Mode 1] "I specify Max Drawdown -> Suggest Max Return"
+           - User enters or drags a slider for Maximum Acceptable Drawdown
+             (e.g., 1.0% to 15.0%, default 4.0%).
+           - Engine evaluates a strictly out-of-sample 2-Year Pareto frontier
+             combining:
+               (a) Continuous capital blend between Defensive Option S+ and
+                   Growth Option S+ (0% to 100% in 5% steps), AND
+               (b) Distinct risk/exit parameter presets (Conservative Defensive,
+                   Balanced Dynamic 200d ±1.6σ, Moderate Growth 1.25% risk +
+                   2.2×ATR trail, Full Growth 1.75% risk + 2.5×ATR trail,
+                   Aggressive Trend 2.25% risk + 3.0×ATR trail).
+           - Returns the highest strictly OOS 2-Year Return portfolio whose
+             actual 2-Year Max Drawdown stays within the user's cap, showing:
+             Suggested Max 2Y Return %, CAGR %, Expected Max DD %, Sharpe Ratio,
+             50d Cycle Win Rate, Avg Cash %, Exact Allocation / Parameter Recipe,
+             and Ending Capital (₹).
+
+  [Mode 2] "I specify Expected Return -> Suggest Minimum Max Drawdown"
+           - User enters or drags a slider for Target 2-Year Return % (or Target
+             Annualized CAGR %).
+           - Engine finds the lowest-drawdown strictly OOS portfolio on the
+             efficient frontier that achieves >= Target Return.
+           - HONESTY GUARDRAIL: If the requested return exceeds the highest
+             empirically verified OOS point on the frontier, clearly warn the
+             user ("Exceeds verified 2-Year OOS frontier max of +X.XX%"), display
+             the maximum achievable OOS portfolio instead, and NEVER fabricate or
+             extrapolate unverified returns.
+
+  [Visualizations for What-If Frontier]
+           - Interactive Pareto Efficient Frontier Chart (X = Max Drawdown %,
+             Y = 2-Year OOS Return %) plotting all frontier portfolios plus
+             markers for Defensive S+, Growth S+, Buy & Hold, and the user's
+             selected What-If Optimal Point.
+           - Live 2-Year Equity Curve overlay comparing the selected What-If
+             Portfolio vs. Defensive S+, Growth S+, and Buy & Hold.
+
+--------------------------------------------------------------------------------
+
+PART C — STANDALONE PYTHON v4.0 SYNC (FOR 1,000+ EQUITIES ON LAPTOP)
+Keep `quant_survival_kalman_portfolio.py` (Tab 4 Download .py) 100% synced with
+the web app using Python 3.9+ standard library ONLY (zero pip installs):
+  - Support `--data-dir <folder>` (recursive *.csv scan for 1,000+ equities)
+    and `--export-dir <out_folder>`.
+  - Include CLI flags for What-If Frontier queries:
+      `--whatif-max-dd 5.0`   (prints & exports max OOS return within -5.0% DD)
+      `--whatif-target-ret 16.0` (prints & exports min OOS DD for +16.0% 2Y ret)
+  - Export upgraded 4.1+4.2+4.3 price forecast comparisons (including Theil's U,
+    Conformal Band Coverage, and T+1 / T+5 targets) to CSV.
+
+================================================================================
+3. MANDATORY ENGINEERING & HONESTY RULES
+================================================================================
+1. Strictly causal everywhere — zero future data leakage in Kalman updates,
+   Ridge residual training, Conformal band calibration, or Frontier simulation.
+2. Verify every Python v4.0 number against the TypeScript web dashboard on Set 1
+   (`BEL INFY ETC.csv`) before finishing.
+3. Preserve all existing tabs (Tabs 1–5) and v3.0 Defensive/Growth baseline
+   results intact.
+4. Keep UI dark institutional aesthetic, clean typography, zero clutter.
+================================================================================

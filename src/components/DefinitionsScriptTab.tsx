@@ -109,14 +109,22 @@ export const DefinitionsScriptTab: React.FC<DefinitionsScriptTabProps> = ({ data
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href="/quant_momentum_v4_redesign.py"
+              download="quant_momentum_v4_redesign.py"
+              className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-semibold text-black bg-emerald-400 rounded-md hover:bg-emerald-300 whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Download v4.0 Redesign (.py)
+            </a>
             <button
               type="button"
               onClick={handleCopy}
               className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-medium text-zinc-200 bg-black border border-zinc-800 rounded-md hover:bg-zinc-900 whitespace-nowrap shrink-0"
             >
               {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-              {copied ? 'Copied' : 'Copy Code'}
+              {copied ? 'Copied' : 'Copy v3.0'}
             </button>
             <button
               type="button"
@@ -124,7 +132,7 @@ export const DefinitionsScriptTab: React.FC<DefinitionsScriptTabProps> = ({ data
               className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-semibold text-black bg-sky-500 rounded-md hover:bg-sky-400 whitespace-nowrap shrink-0"
             >
               <Download className="w-3.5 h-3.5" />
-              Download .py
+              Download v3.0 (.py)
             </button>
           </div>
         </div>

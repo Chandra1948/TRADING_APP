@@ -9,8 +9,10 @@ import {
   LineChart,
   Mail,
   Menu,
+  RefreshCw,
   Shield,
   SlidersHorizontal,
+  TrendingUp,
   Upload,
   X,
 } from 'lucide-react';
@@ -20,8 +22,10 @@ import { ForensicLedgerTab } from './components/ForensicLedgerTab';
 import { PerformanceAttributionTab } from './components/PerformanceAttributionTab';
 import { PerStockThresholdsTab } from './components/PerStockThresholdsTab';
 import { PricePredictionTab } from './components/PricePredictionTab';
+import { V4RedesignTab } from './components/V4RedesignTab';
 import { formatINR, parseCsvFiles } from './engine/csvParser';
 import { runPortfolioAudit } from './engine/quantEngine';
+import { DEFAULT_V4_CONFIG, runV4RedesignAudit, V4Config } from './engine/v4RedesignEngine';
 import {
   AuditWindowDays,
   ExitBarrierMode,
@@ -33,7 +37,7 @@ import {
 } from './engine/types';
 import { downloadAuditWordReport } from './engine/wordReportGenerator';
 
-type TabId = 'audit' | 'thresholds' | 'ledger' | 'definitions' | 'attribution' | 'predictions';
+type TabId = 'v4' | 'audit' | 'thresholds' | 'ledger' | 'definitions' | 'attribution' | 'predictions';
 
 interface StoredCsvDataset {
   id: string;
@@ -47,13 +51,14 @@ const DEFAULT_CSV_SETS = [
   {
     id: 'set1',
     label: 'Set 1 · BEL INFY ETC (5)',
-    subtitle: 'Active Execution · 200d ±1.6σ',
+    subtitle: 'v4.0 Momentum & v3.0 Audit',
     url: '/assets/aistudio/BEL_INFY_ETC_8ea77ccc.csv',
     fileName: 'BEL INFY ETC.csv',
   },
 ] as const;
 
 const TABS: { id: TabId; label: string; shortLabel: string; icon: React.ComponentType<{ className?: string }> }[] = [
+  { id: 'v4', label: 'v4.0 · Momentum Redesign', shortLabel: 'v4.0 Redesign', icon: TrendingUp },
   { id: 'audit', label: 'Tab 1 · Method 1 vs. Method 2 Audit', shortLabel: 'Tab 1: M1 vs M2 Audit', icon: BarChart3 },
   { id: 'thresholds', label: 'Tab 2 · Per-Stock ML Thresholds', shortLabel: 'Tab 2: ML Thresholds', icon: SlidersHorizontal },
   { id: 'ledger', label: 'Tab 3 · Forensic Trade Ledger', shortLabel: 'Tab 3: Forensic Ledger', icon: Activity },
@@ -63,7 +68,8 @@ const TABS: { id: TabId; label: string; shortLabel: string; icon: React.Componen
 ];
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<TabId>('audit');
+  const [activeTab, setActiveTab] = useState<TabId>('v4');
+  const [v4Config, setV4Config] = useState<V4Config>(DEFAULT_V4_CONFIG);
   const [activeWindowId, setActiveWindowId] = useState<WindowId>('window2');
   const [auditWindowDays, setAuditWindowDays] = useState<AuditWindowDays>(50);
   const [strategyProfile, setStrategyProfile] = useState<StrategyProfile>('GROWTH');
@@ -90,43 +96,82 @@ export default function App() {
   const loadDefaultDatasets = useCallback(async () => {
     setLoading(true);
     setErrorMsg(null);
-    try {
-      const fetched = await Promise.all(
-        DEFAULT_CSV_SETS.map(async (cfg) => {
-          const resp = await fetch(cfg.url);
-          if (!resp.ok) {
-            throw new Error(`Unable to fetch ${cfg.fileName} (${resp.status}).`);
-          }
-          const text = await resp.text();
-          const parsed = parseCsvFiles([{ name: cfg.fileName, content: text }]);
-          if (parsed.symbols.length === 0) {
-            throw new Error(`${cfg.fileName} contained zero valid equity OHLCV rows.`);
-          }
-          return {
-            id: cfg.id,
-            label: cfg.label,
-            subtitle: cfg.subtitle,
-            fileNames: [cfg.fileName],
-            barsBySymbol: parsed.barsBySymbol,
-          } satisfies StoredCsvDataset;
-        })
-      );
+    const retryDelaysMs = [0, 600, 1200, 2000, 3000, 4000];
+    let lastError: unknown = null;
 
-      setStoredDatasets(fetched);
-      setActiveDatasetId('set1');
-      const set1Symbols = Object.keys(fetched[0].barsBySymbol).sort();
-      setSelectedSymbol(set1Symbols[0] || '');
-      setActiveWindowId('window2');
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to load default datasets.');
-    } finally {
-      setLoading(false);
+    for (let attempt = 0; attempt < retryDelaysMs.length; attempt++) {
+      if (retryDelaysMs[attempt] > 0) {
+        await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt]));
+      }
+      try {
+        const cacheBust = Date.now();
+        const fetched = await Promise.all(
+          DEFAULT_CSV_SETS.map(async (cfg) => {
+            const resp = await fetch(`${cfg.url}?t=${cacheBust}`, { cache: 'no-store' });
+            if (!resp.ok) {
+              throw new Error(`Unable to fetch ${cfg.fileName} (${resp.status}).`);
+            }
+            const text = await resp.text();
+            // Guard against cloud cold-start HTML wake-up page returned instead of CSV
+            if (text.trimStart().startsWith('<')) {
+              throw new Error(`Server is waking up (${cfg.fileName}); retrying...`);
+            }
+            const parsed = parseCsvFiles([{ name: cfg.fileName, content: text }]);
+            if (parsed.symbols.length === 0) {
+              throw new Error(`${cfg.fileName} contained zero valid equity OHLCV rows.`);
+            }
+            return {
+              id: cfg.id,
+              label: cfg.label,
+              subtitle: cfg.subtitle,
+              fileNames: [cfg.fileName],
+              barsBySymbol: parsed.barsBySymbol,
+            } satisfies StoredCsvDataset;
+          })
+        );
+
+        setStoredDatasets(fetched);
+        setActiveDatasetId('set1');
+        const set1Symbols = Object.keys(fetched[0].barsBySymbol).sort();
+        setSelectedSymbol(set1Symbols[0] || '');
+        setActiveWindowId('window2');
+        setErrorMsg(null);
+        setLoading(false);
+        return;
+      } catch (err) {
+        lastError = err;
+      }
     }
+
+    setErrorMsg(lastError instanceof Error ? lastError.message : 'Failed to load default datasets.');
+    setLoading(false);
   }, []);
 
   useEffect(() => {
     void loadDefaultDatasets();
   }, [loadDefaultDatasets]);
+
+  // Auto-recover cleanly whenever the laptop wakes from sleep or reconnects to the network
+  useEffect(() => {
+    const recoverIfStale = () => {
+      if (document.visibilityState !== 'hidden' && !loading && (storedDatasets.length === 0 || errorMsg)) {
+        void loadDefaultDatasets();
+      }
+    };
+    const handlePageShow = (e: PageTransitionEvent) => {
+      if (e.persisted || storedDatasets.length === 0 || errorMsg) {
+        void loadDefaultDatasets();
+      }
+    };
+    document.addEventListener('visibilitychange', recoverIfStale);
+    window.addEventListener('online', recoverIfStale);
+    window.addEventListener('pageshow', handlePageShow);
+    return () => {
+      document.removeEventListener('visibilitychange', recoverIfStale);
+      window.removeEventListener('online', recoverIfStale);
+      window.removeEventListener('pageshow', handlePageShow);
+    };
+  }, [loading, storedDatasets.length, errorMsg, loadDefaultDatasets]);
 
   const processUploadedFiles = useCallback(async (fileList: FileList | File[]) => {
     const files = Array.from(fileList).filter(
@@ -175,9 +220,12 @@ export default function App() {
     }
   }, []);
 
-  const retainedDatasets: RetainedDatasetSummary[] = useMemo(() => {
-    if (storedDatasets.length === 0) return [];
+  const { retainedDatasets, computeError } = useMemo(() => {
+    if (storedDatasets.length === 0) {
+      return { retainedDatasets: [] as RetainedDatasetSummary[], computeError: null as string | null };
+    }
     const results: RetainedDatasetSummary[] = [];
+    let firstErr: string | null = null;
     for (const stored of storedDatasets) {
       try {
         const computed = runPortfolioAudit(
@@ -196,15 +244,38 @@ export default function App() {
           dataset: computed,
         });
       } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : `Computation error on ${stored.label}.`);
+        if (!firstErr) {
+          firstErr = err instanceof Error ? err.message : `Computation error on ${stored.label}.`;
+        }
       }
     }
-    return results;
+    return { retainedDatasets: results, computeError: firstErr };
   }, [storedDatasets, survivalEnabled, auditWindowDays, redeployMode, exitBarrierMode, strategyProfile]);
+
+  const effectiveErrorMsg = errorMsg || computeError;
 
   const activeRetained = useMemo(() => {
     return retainedDatasets.find((r) => r.id === activeDatasetId) || retainedDatasets[0] || null;
   }, [retainedDatasets, activeDatasetId]);
+
+  const activeStored = useMemo(() => {
+    return storedDatasets.find((s) => s.id === activeDatasetId) || storedDatasets[0] || null;
+  }, [storedDatasets, activeDatasetId]);
+
+  const { v4Report, v4Error } = useMemo(() => {
+    if (!activeStored) return { v4Report: null, v4Error: null as string | null };
+    try {
+      return {
+        v4Report: runV4RedesignAudit(activeStored.barsBySymbol, v4Config),
+        v4Error: null as string | null,
+      };
+    } catch (err) {
+      return {
+        v4Report: null,
+        v4Error: err instanceof Error ? err.message : 'Unable to run v4.0 engine on this dataset.',
+      };
+    }
+  }, [activeStored, v4Config]);
 
   const dataset: PortfolioAuditDataset | null = activeRetained?.dataset || null;
 
@@ -545,6 +616,17 @@ export default function App() {
 
             <button
               type="button"
+              onClick={() => void loadDefaultDatasets()}
+              disabled={loading}
+              title="Reload data & refresh screen"
+              className="inline-flex items-center gap-1.5 h-8 px-2.5 text-xs font-medium text-zinc-200 bg-black border border-zinc-800 rounded-md hover:bg-zinc-900 disabled:opacity-60 whitespace-nowrap shrink-0"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">Refresh</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => fileInputRef.current?.click()}
               className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-semibold text-black bg-white rounded-md hover:bg-zinc-200 whitespace-nowrap shrink-0"
             >
@@ -602,10 +684,10 @@ export default function App() {
               </div>
               <div className="h-80 bg-[#0A0D14] border border-zinc-800 rounded-lg animate-pulse" />
             </div>
-          ) : errorMsg ? (
+          ) : effectiveErrorMsg ? (
             <div className="bg-[#0A0D14] border border-rose-500/40 rounded-lg p-8 text-center max-w-lg mx-auto my-12">
               <h2 className="text-base font-semibold text-white">Unable to Process CSV Dataset</h2>
-              <p className="text-xs text-rose-400 mt-2">{errorMsg}</p>
+              <p className="text-xs text-rose-400 mt-2">{effectiveErrorMsg}</p>
               <div className="flex items-center justify-center gap-3 mt-5">
                 <button
                   type="button"
@@ -639,6 +721,21 @@ export default function App() {
             </div>
           ) : (
             <>
+              {activeTab === 'v4' &&
+                (v4Report ? (
+                  <V4RedesignTab
+                    report={v4Report}
+                    config={v4Config}
+                    onChangeConfig={setV4Config}
+                    datasetLabel={activeRetained?.label || dataset.fileNames.join(', ')}
+                  />
+                ) : (
+                  <div className="bg-[#0A0D14] border border-zinc-800 rounded-lg p-8 text-center max-w-lg mx-auto my-8">
+                    <h2 className="text-sm font-semibold text-white">v4.0 Momentum Requires &gt;= 265 Clean Trading Days</h2>
+                    <p className="text-xs text-zinc-400 mt-2">{v4Error || 'Upload an equity CSV with at least 13 months of OHLCV history.'}</p>
+                  </div>
+                ))}
+
               {activeTab === 'audit' && (
                 <AuditComparisonTab
                   dataset={dataset}
